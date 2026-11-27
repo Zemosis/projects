@@ -1,15 +1,20 @@
 #include "graph.h"
 #include "util.h"
+#include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#define LINE_MAX_LEN 4096
+
 // Prototype
 static int cmpLong(const void *a, const void *b);
 static void addEdge(EdgeList *el, long u, long v, double w);
+static int readError(FILE *fp, EdgeList *el);
 
-// Reads "u v w" triples into el. Returns 0 on success, -1 on error.
-// TODO: skip comment lines, reject negative weights, line numbers in errors
+// Reads "u v w" lines into el. Blank lines and lines starting with '#' or
+// '%' are skipped. Returns 0 on success, -1 on error.
 int readEdgeList(const char *filename, EdgeList *el) {
     FILE *fp = fopen(filename, "r");
     if (fp == NULL) {
@@ -21,24 +26,74 @@ int readEdgeList(const char *filename, EdgeList *el) {
     el->cap = 1024;
     el->e = safeMalloc(el->cap * sizeof(Edge));
 
-    long u, v;
-    double w;
-    int got;
-    while ((got = fscanf(fp, "%ld %ld %lf", &u, &v, &w)) == 3) {
+    char line[LINE_MAX_LEN];
+    long lineNo = 0;
+    int warnedNoWeight = 0;
+
+    while (fgets(line, sizeof line, fp) != NULL) {
+        char *p = line;
+        char *end;
+        lineNo++;
+
+        while (isspace((unsigned char)*p)) {
+            p++;
+        }
+        if (*p == '\0' || *p == '#' || *p == '%') {
+            continue;
+        }
+
+        long u = strtol(p, &end, 10);
+        int ok = end != p;
+        p = end;
+        long v = strtol(p, &end, 10);
+        ok = ok && end != p;
+        p = end;
+        if (!ok) {
+            fprintf(stderr, "error: %s:%ld: expected \"node node weight\"\n",
+                    filename, lineNo);
+            return readError(fp, el);
+        }
+
+        while (isspace((unsigned char)*p)) {
+            p++;
+        }
+
+        // A missing weight is treated as 1 (unweighted edge lists)
+        double w = 1.0;
+        if (*p == '\0') {
+            if (!warnedNoWeight) {
+                fprintf(stderr,
+                        "warning: %s:%ld has no weight, using 1 "
+                        "(further warnings suppressed)\n",
+                        filename, lineNo);
+                warnedNoWeight = 1;
+            }
+        } else {
+            w = strtod(p, &end);
+            if (end == p) {
+                fprintf(stderr,
+                        "error: %s:%ld: expected \"node node weight\"\n",
+                        filename, lineNo);
+                return readError(fp, el);
+            }
+            // Dijkstra is only correct for non-negative weights
+            if (isnan(w) || isinf(w) || w < 0) {
+                fprintf(stderr,
+                        "error: %s:%ld: weight must be a finite, non-negative "
+                        "number\n",
+                        filename, lineNo);
+                return readError(fp, el);
+            }
+        }
+
         addEdge(el, u, v, w);
     }
-    fclose(fp);
 
-    if (got != EOF) {
-        fprintf(stderr,
-                "error: %s: could not parse edge #%zu (expected \"u v w\")\n",
-                filename, el->m + 1);
-        return -1;
-    }
     if (el->m == 0) {
         fprintf(stderr, "error: %s contains no edges\n", filename);
-        return -1;
+        return readError(fp, el);
     }
+    fclose(fp);
     return 0;
 }
 
@@ -148,4 +203,12 @@ static void addEdge(EdgeList *el, long u, long v, double w) {
     el->e[el->m].v = v;
     el->e[el->m].w = w;
     el->m++;
+}
+
+// Closes the file and frees the edges read so far, returns -1
+static int readError(FILE *fp, EdgeList *el) {
+    fclose(fp);
+    free(el->e);
+    el->e = NULL;
+    return -1;
 }

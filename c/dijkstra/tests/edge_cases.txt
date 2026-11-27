@@ -1,0 +1,8 @@
+# self-loop, parallel edges, real-valued weights, zero weight, sparse ids
+10 10 3
+10 20 2.5
+10 20 1.25
+20 300 0
+300 4000 0.75
+
+10 4000 5
